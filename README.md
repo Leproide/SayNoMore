@@ -326,7 +326,7 @@ Both the onion and the HTTPS blocks apply the same protection rules:
 | ---- | -------- | --- |
 | `location ^~ /data/` | `403` | Secret storage. `^~` stops regex matching, so nothing under `data/` is ever passed to PHP or served. |
 | `location = /mailconfig.php` | `404` | SMTP credentials. Required to keep them private if PHP execution ever breaks and the file would be served as plain text. |
-| `location = /maildebug.txt` | `418` | SMTP debug log (recipient addresses, message content). |
+| `location = /maildebug.txt` | `418` | SMTP debug log (recipient addresses and notification email content; never the secrets). |
 | `location ~ /\.(?!well-known/)` | `403` | Hidden files and folders (`.htaccess`, `.git/` if you deployed with `git clone`, ...). `/.well-known/` stays reachable for ACME. Keep it **before** the PHP location: the first matching regex wins. |
 | `location ~ \.php$` | PHP-FPM | Uses Debian's `snippets/fastcgi-php.conf`, which returns `404` for non-existent scripts (`try_files $fastcgi_script_name =404`). |
 
@@ -339,7 +339,7 @@ ln -s /etc/nginx/sites-available/saynomore /etc/nginx/sites-enabled/saynomore
 nginx -t && systemctl reload nginx
 ```
 
-Placeholders to replace: `INDIRIZZO_V3.onion` (your v3 onion address), `secrets.example.org` (your domain), `/var/www/saynomore` (document root), `php8.2-fpm.sock` (the PHP-FPM socket of your distro: `ls /run/php/`).
+Placeholders to replace: `YOUR_V3_ADDRESS.onion` (your v3 onion address), `secrets.example.org` (your domain), `/var/www/saynomore` (document root), `php8.2-fpm.sock` (the PHP-FPM socket of your distro: `ls /run/php/`).
 
 > Run `nginx -t` before reloading: a typo in a site file prevents the reload and, on restart, takes down **every** site served by that nginx.
 
