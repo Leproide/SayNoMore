@@ -310,28 +310,54 @@ To protect the SMTP config and debug log, add this to the site config or an `.ht
 </FilesMatch>
 ```
 
-### Nginx
+### Nginx (recommended configuration)
 
-Add a rule to block direct access to `data/`:
+The repo ships a complete, ready-to-adapt nginx config: **[`nginx-saynomore.conf`](nginx-saynomore.conf)**. It contains three `server` blocks:
 
-```nginx
-location ^~ /data/ {
-    deny all;
-    return 403;
-}
+| Block | Purpose |
+| ----- | ------- |
+| Onion backend (`127.0.0.1:65437`) | Local backend for the Tor hidden service. Remove it if you don't publish on Tor. |
+| Public HTTPS (`443`) | The clearnet site, with Let's Encrypt certificates and an `Onion-Location` header pointing Tor Browser users to the onion mirror. |
+| HTTP redirect (`80`) | Redirects the public domain to HTTPS; any other `Host` gets `404`. |
+
+Both the onion and the HTTPS blocks apply the same protection rules:
+
+| Rule | Response | Why |
+| ---- | -------- | --- |
+| `location ^~ /data/` | `403` | Secret storage. `^~` stops regex matching, so nothing under `data/` is ever passed to PHP or served. |
+| `location = /mailconfig.php` | `404` | SMTP credentials. Required to keep them private if PHP execution ever breaks and the file would be served as plain text. |
+| `location = /maildebug.txt` | `418` | SMTP debug log (recipient addresses, message content). |
+| `location ~ /\.(?!well-known/)` | `403` | Hidden files and folders (`.htaccess`, `.git/` if you deployed with `git clone`, ...). `/.well-known/` stays reachable for ACME. Keep it **before** the PHP location: the first matching regex wins. |
+| `location ~ \.php$` | PHP-FPM | Uses Debian's `snippets/fastcgi-php.conf`, which returns `404` for non-existent scripts (`try_files $fastcgi_script_name =404`). |
+
+**Install (Debian/Ubuntu, as root):**
+
+```bash
+cp nginx-saynomore.conf /etc/nginx/sites-available/saynomore
+# edit the placeholders listed at the top of the file
+ln -s /etc/nginx/sites-available/saynomore /etc/nginx/sites-enabled/saynomore
+nginx -t && systemctl reload nginx
 ```
 
-Also deny web access to the SMTP config and the debug log (they live in the document root). The `mailconfig.php` rule below is required to keep your SMTP credentials private if PHP execution ever breaks:
+Placeholders to replace: `INDIRIZZO_V3.onion` (your v3 onion address), `secrets.example.org` (your domain), `/var/www/saynomore` (document root), `php8.2-fpm.sock` (the PHP-FPM socket of your distro: `ls /run/php/`).
 
-```nginx
-location = /mailconfig.php {
-        return 404;
-}
+> Run `nginx -t` before reloading: a typo in a site file prevents the reload and, on restart, takes down **every** site served by that nginx.
 
-location = /maildebug.txt {
-        return 404;
-}
+**Tor (optional).** In `/etc/tor/torrc`:
+
 ```
+HiddenServiceDir /var/lib/tor/saynomore/
+HiddenServicePort 80 127.0.0.1:65437
+```
+
+Restart Tor (`systemctl restart tor`); the onion address is in `/var/lib/tor/saynomore/hostname`. Put it in both `server_name` (onion block) and `Onion-Location` (HTTPS block). The backend listens on `127.0.0.1` only, so it is reachable exclusively through Tor.
+
+**Notes:**
+
+- `error_page 403 /errors/saydata.html;` is commented out: that custom page is **not** shipped with SayNoMore. Enable it only if you create the file.
+- `include snippets/block-bad-bots.conf;` is optional and refers to a custom snippet, also not shipped.
+- The security headers (CSP, `X-Frame-Options`, `Referrer-Policy`, `nosniff`, `Cache-Control: no-store`) are already sent by `index.php` and `view.php`; don't duplicate them in nginx.
+- Clearnet requires HTTPS (Web Crypto needs a secure context); the onion block runs on plain HTTP, which is fine because `.onion` is a secure context.
 
 **Force HTTPS.** The script does not force HTTPS because that is assumed to be handled by the web server. Without HTTPS, passwords and keys travel in clear text. Exception: `.onion` hidden services over Tor, where the link is generated with `http://` because anonymity and encryption are already provided by the Tor protocol.
 
